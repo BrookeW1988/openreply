@@ -4,6 +4,7 @@ const {
   mockPrisma,
   mockSendPrivateReply,
   mockSendPrivateReplyWithLinkButton,
+  mockSendCommentReply,
   mockSendDirectMessage,
   mockSendDirectMessageWithButton,
   mockGetUserFollowStatus,
@@ -35,6 +36,7 @@ const {
   },
   mockSendPrivateReply: vi.fn(),
   mockSendPrivateReplyWithLinkButton: vi.fn(),
+  mockSendCommentReply: vi.fn(),
   mockSendDirectMessage: vi.fn(),
   mockSendDirectMessageWithButton: vi.fn(),
   mockGetUserFollowStatus: vi.fn(),
@@ -58,7 +60,7 @@ vi.mock("@/lib/meta/client", () => ({
   sendDirectMessageWithButton: mockSendDirectMessageWithButton,
   sendDirectMessageWithLinkButton: vi.fn(),
   getUserFollowStatus: mockGetUserFollowStatus,
-  sendCommentReply: vi.fn(),
+  sendCommentReply: mockSendCommentReply,
   MetaApiError: class MetaApiError extends Error {
     code: number;
     constructor(
@@ -217,6 +219,86 @@ beforeEach(() => {
   mockSendPrivateReplyWithLinkButton.mockResolvedValue({
     recipient_id: "commenter_999",
     message_id: "msg_002",
+  });
+  mockSendCommentReply.mockResolvedValue({ id: "reply_001" });
+});
+
+describe("DM Worker — public replies never carry the link", () => {
+  const trackedLinks = [
+    { slug: "abc123", destinationUrl: "https://example.com/guide" },
+  ];
+
+  it("strips {link} from the public reply instead of expanding it", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      {
+        ...mockAutomation,
+        publicReplyEnabled: true,
+        publicReplyMessages: ["Sent it {username}! Grab it here: {link}"],
+        trackedLinks,
+      },
+    ]);
+
+    await getProcessor()(createMockJob());
+
+    const [, , replyText] = mockSendCommentReply.mock.calls[0];
+    expect(replyText).toBe("Sent it commenter_user! Grab it here:");
+    expect(replyText).not.toContain("/r/abc123");
+  });
+
+  it("strips a raw destination URL pasted into the public reply", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      {
+        ...mockAutomation,
+        publicReplyEnabled: true,
+        publicReplyMessages: ["it's at https://example.com/guide — enjoy!"],
+        trackedLinks,
+      },
+    ]);
+
+    await getProcessor()(createMockJob());
+
+    const [, , replyText] = mockSendCommentReply.mock.calls[0];
+    expect(replyText).toBe("it's at — enjoy!");
+    expect(replyText).not.toContain("example.com");
+  });
+
+  it("falls through to a variation that survives the strip", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      {
+        ...mockAutomation,
+        publicReplyEnabled: true,
+        // Only one variation has any text of its own.
+        publicReplyMessages: ["{link}", "{link}", "check your DMs 📩"],
+        trackedLinks,
+      },
+    ]);
+
+    await getProcessor()(createMockJob());
+
+    expect(mockSendCommentReply.mock.calls[0][2]).toBe("check your DMs 📩");
+  });
+
+  it("posts nothing when every variation is link-only", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([
+      {
+        ...mockAutomation,
+        publicReplyEnabled: true,
+        publicReplyMessages: ["{link}"],
+        trackedLinks,
+      },
+    ]);
+
+    await getProcessor()(createMockJob());
+
+    expect(mockSendCommentReply).not.toHaveBeenCalled();
+    // The failure is recorded on the log rather than silently swallowed.
+    expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          publicReplyError: expect.stringContaining("link"),
+        }),
+      })
+    );
   });
 });
 

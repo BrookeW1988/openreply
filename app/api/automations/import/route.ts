@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import { getWorkspaceInstagramAccount } from "@/lib/instagram-accounts";
 import { generateReportShareSlug } from "@/lib/reports/share";
+import { renderPublicReply } from "@/lib/tracking/message";
 import { generateTrackedLinkSlug } from "@/lib/tracking/server";
 import {
   canManageWorkspace,
@@ -86,7 +87,16 @@ export async function POST(request: NextRequest) {
     const name =
       (campaign.name ?? "").trim().slice(0, 100) ||
       `Imported: ${campaign.keywords[0]}`;
-    const publicReply = (campaign.publicReplyMessage ?? "").trim();
+    // Imported public replies routinely carry the offer link inline (that's how
+    // other tools write them). Strip it on the way in: a public reply must
+    // never hand the link to the whole comments section.
+    const publicReply = renderPublicReply({
+      message: campaign.publicReplyMessage ?? "",
+      commenterName: "{username}",
+      trackedLinks: validTrackedUrl
+        ? [{ slug: "", destinationUrl: validTrackedUrl }]
+        : [],
+    });
 
     await prisma.automation.create({
       data: {
