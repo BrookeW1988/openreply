@@ -8,6 +8,7 @@ import {
   buildTrackedUrl,
   extractFirstUrl,
   renderMessageWithTracking,
+  renderPublicReply,
   replaceUrlWithTrackedPlaceholder,
 } from "../lib/tracking/message";
 
@@ -76,6 +77,62 @@ describe("tracked link messages", () => {
     expect(buildTrackedUrl("abc123", "https://manychat-alternative.com/")).toBe(
       "https://manychat-alternative.com/r/abc123"
     );
+  });
+});
+
+describe("public replies", () => {
+  const trackedLinks = [
+    { slug: "abc123", destinationUrl: "https://example.com/guide" },
+  ];
+  const baseUrl = "https://manychat-alternative.com";
+
+  it("personalizes but never expands the link token", () => {
+    expect(
+      renderPublicReply({
+        message: "Hey {username}, grab it here: {link}",
+        commenterName: "Maya",
+        trackedLinks,
+        baseUrl,
+      })
+    ).toBe("Hey Maya, grab it here:");
+  });
+
+  it("removes a tracked URL already baked into the copy", () => {
+    expect(
+      renderPublicReply({
+        message: "here you go https://manychat-alternative.com/r/abc123 enjoy",
+        trackedLinks,
+        baseUrl,
+      })
+    ).toBe("here you go enjoy");
+  });
+
+  it("removes the raw destination URL, trailing slash or not", () => {
+    expect(
+      renderPublicReply({
+        message: "Link: https://example.com/guide/ 🎉",
+        trackedLinks: [
+          { slug: "abc123", destinationUrl: "https://example.com/guide" },
+        ],
+        baseUrl,
+      })
+    ).toBe("Link: 🎉");
+  });
+
+  it("returns an empty string when the message was only a link", () => {
+    expect(
+      renderPublicReply({ message: "  {link}  ", trackedLinks, baseUrl })
+    ).toBe("");
+  });
+
+  it("leaves an ordinary reply untouched", () => {
+    expect(
+      renderPublicReply({
+        message: "Just sent you a DM! 📩",
+        trackedLinks,
+        baseUrl,
+      })
+    ).toBe("Just sent you a DM! 📩");
   });
 });
 

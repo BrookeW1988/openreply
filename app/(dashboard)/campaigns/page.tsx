@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
 import { readCache, writeCache } from "@/lib/client-cache";
+import { renderPublicReply } from "@/lib/tracking/message";
 
 interface Campaign {
   id: string;
@@ -238,7 +239,17 @@ export default function CampaignsPage() {
           openingDmMessage: auto.openingDmMessage,
           openingDmButtonLabel: auto.openingDmButtonLabel,
           publicReplyEnabled: auto.publicReplyEnabled,
-          publicReplyMessages: auto.publicReplyMessages,
+          // Clean the copy rather than let a legacy link-bearing reply block the
+          // duplicate. Passing "{username}" through keeps the token intact.
+          publicReplyMessages: auto.publicReplyMessages
+            .map((m) =>
+              renderPublicReply({
+                message: m,
+                commenterName: "{username}",
+                trackedLinks: auto.trackedLinks,
+              })
+            )
+            .filter(Boolean),
           trackedDestinationUrl: auto.trackedLinks[0]?.destinationUrl ?? "",
           wholeWordMatch: auto.wholeWordMatch,
           isActive: false,

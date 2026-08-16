@@ -61,6 +61,60 @@ export function buildTrackedUrl(slug: string, baseUrl?: string) {
   return `${resolvedBaseUrl.replace(/\/$/, "")}/r/${slug}`;
 }
 
+function stripUrlOccurrences(message: string, url: string) {
+  if (!url) return message;
+  // Longest form first, so stripping the bare URL never leaves a stray slash
+  // behind when the copy wrote it with a trailing one.
+  const withoutTrailingSlash = url.replace(/\/$/, "");
+  return message
+    .replaceAll(`${withoutTrailingSlash}/`, "")
+    .replaceAll(withoutTrailingSlash, "");
+}
+
+function tidyWhitespace(message: string) {
+  return message
+    .replace(/[^\S\n]{2,}/g, " ")
+    .replace(/[^\S\n]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Render a public comment reply.
+ *
+ * The public reply is the one message the whole comments section can see, so it
+ * must NEVER carry the link. Posting it there hands the reveal to every reader
+ * and bypasses the DM — and with it the follow gate, which is the entire point
+ * of gating. So {username} is personalized, {link} is dropped rather than
+ * expanded, and any campaign URL pasted into the copy (tracked or raw
+ * destination) is removed as well.
+ *
+ * Returns an empty string when nothing but the link was there — callers must
+ * treat that as "no reply to post" rather than sending a blank comment.
+ */
+export function renderPublicReply({
+  message,
+  commenterName,
+  trackedLinks,
+  baseUrl,
+}: {
+  message: string;
+  commenterName?: string | null;
+  trackedLinks?: MessageTrackedLink[];
+  baseUrl?: string;
+}) {
+  let rendered = message.replace(/\{username\}/gi, commenterName ?? "there");
+
+  for (const link of trackedLinks ?? []) {
+    if (link.slug) {
+      rendered = stripUrlOccurrences(rendered, buildTrackedUrl(link.slug, baseUrl));
+    }
+    rendered = stripUrlOccurrences(rendered, link.destinationUrl);
+  }
+
+  return tidyWhitespace(rendered.replace(/\{link\}/gi, ""));
+}
+
 export function renderMessageWithTracking({
   message,
   commenterName,

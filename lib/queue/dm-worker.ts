@@ -31,6 +31,7 @@ import {
   buildTrackedUrl,
   renderMessageWithTracking,
   renderMessageWithoutLink,
+  renderPublicReply,
 } from "@/lib/tracking/message";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
@@ -225,12 +226,27 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       !existingLog?.publicReplySentAt
     ) {
       try {
-        const chosen = replyPool[Math.floor(Math.random() * replyPool.length)];
-        const publicReply = renderMessageWithTracking({
-          message: chosen,
-          commenterName,
-          trackedLinks: automation.trackedLinks,
-        });
+        // The link never goes in the public reply — see renderPublicReply.
+        // Pick at random, then fall through the rest of the pool if that
+        // variation was nothing but a link and rendered down to nothing.
+        const start = Math.floor(Math.random() * replyPool.length);
+        let publicReply = "";
+        for (let i = 0; i < replyPool.length && !publicReply; i++) {
+          publicReply = renderPublicReply({
+            message: replyPool[(start + i) % replyPool.length],
+            commenterName,
+            trackedLinks: automation.trackedLinks,
+          });
+        }
+
+        if (!publicReply) {
+          // Every variation was link-only. Posting a blank comment isn't an
+          // option, so record why and move on instead of failing the job.
+          throw new Error(
+            "Public reply has no text once the link is removed — links can't be posted publicly"
+          );
+        }
+
         await sendCommentReply(accessToken, commentId, publicReply);
         await prisma.dmLog.update({
           where: {

@@ -103,6 +103,28 @@ const updateAutomationSchema = z.object({
     .nullable(),
 });
 
+const PUBLIC_REPLY_LINK_ERROR =
+  "Public replies can't contain the link — everyone reading the comments would " +
+  "get it without ever opening the DM. Remove {link} (and any campaign URL) " +
+  "from the reply; the link is delivered in the DM.";
+
+/**
+ * Guard the one place a private link can go public. A public reply carrying
+ * {link} — or the destination URL pasted in raw — would post the reveal under
+ * the post for everyone, skipping the DM and the follow gate entirely.
+ */
+function publicReplyLeaksLink(
+  messages: string[],
+  destinationUrl?: string | null
+): boolean {
+  return messages.some((message) => {
+    if (/\{link\}/i.test(message)) return true;
+    if (!destinationUrl) return false;
+    const withoutTrailingSlash = destinationUrl.replace(/\/$/, "");
+    return message.includes(withoutTrailingSlash);
+  });
+}
+
 export async function GET(request: NextRequest) {
   const workspaceId = await getCurrentWorkspaceId();
   if (!workspaceId) {
@@ -339,6 +361,16 @@ export async function POST(request: NextRequest) {
     .map((m) => m.trim())
     .filter(Boolean);
 
+  if (
+    parsed.data.publicReplyEnabled &&
+    publicReplyLeaksLink(publicReplyList, trackedDestinationUrl)
+  ) {
+    return NextResponse.json(
+      { success: false, error: PUBLIC_REPLY_LINK_ERROR },
+      { status: 400 }
+    );
+  }
+
   const automation = await prisma.automation.create({
     data: {
       name: parsed.data.name,
@@ -482,6 +514,31 @@ export async function PATCH(request: NextRequest) {
   if (automationData.publicReplyEnabled === false) {
     automationData.publicReplyMessages = [];
     automationData.publicReplyMessage = null;
+  }
+
+  const replyEnabledAfterUpdate =
+    automationData.publicReplyEnabled ?? existing.publicReplyEnabled;
+  if (replyEnabledAfterUpdate && automationData.publicReplyMessages?.length) {
+    // Compare against whichever destination the campaign will have once this
+    // update lands: the incoming URL if one was supplied, else the current one.
+    const destinationUrl =
+      trackedDestinationUrl ||
+      (
+        await prisma.trackedLink.findFirst({
+          where: { automationId },
+          orderBy: { createdAt: "asc" },
+          select: { destinationUrl: true },
+        })
+      )?.destinationUrl;
+
+    if (
+      publicReplyLeaksLink(automationData.publicReplyMessages, destinationUrl)
+    ) {
+      return NextResponse.json(
+        { success: false, error: PUBLIC_REPLY_LINK_ERROR },
+        { status: 400 }
+      );
+    }
   }
 
   const updated = await prisma.automation.update({

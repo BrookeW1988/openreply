@@ -742,7 +742,8 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
               )}
               <p className="text-xs text-muted">
                 One is picked at random each time, so replies don&apos;t look
-                identical.
+                identical. No link here — this reply is public, so the link only
+                ever goes in the DM.
               </p>
             </div>
           )}
